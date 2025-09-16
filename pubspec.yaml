@@ -1,6 +1,6 @@
 name: cached_builder
 description: "A smart FutureBuilder replacement with built-in caching, retry, and stale-while-revalidate strategies. Integrated with connectivity_plus_wrapper for smart network awareness."
-version: 1.0.0
+version: 1.0.1
 homepage: https://github.com/ahmedtalal/cached_builder
 
 environment:

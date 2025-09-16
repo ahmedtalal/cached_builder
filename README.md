@@ -79,4 +79,4 @@ This integration creates a **powerful synergy between caching and network awaren
 ```yaml
 dependencies:
   cached_builder: ^1.0.0
-  connectivity_plus_wrapper: ^1.0.0
+  connectivity_plus_wrapper: ^1.0.1

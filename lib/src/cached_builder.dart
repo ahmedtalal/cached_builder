@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:connectivity_plus_wrapper/connectivity_plus_wrapper.dart';
 import './cache_manager.dart';
@@ -7,7 +9,12 @@ class CachedBuilder<T> extends StatefulWidget {
   final Future<T> Function() future;
   final Widget Function(T data, bool isFromCache) builder;
   final Widget? loading;
-  final Widget Function(Object error, VoidCallback retry, ConnectionStatus? connectionStatus)? error;
+  final Widget Function(
+    Object error,
+    VoidCallback retry,
+    ConnectionStatus? connectionStatus,
+  )?
+  error;
   final String? k;
   final CachePolicy cachePolicy;
   final Function(int attempt, Exception error)? onRetry;
@@ -24,17 +31,19 @@ class CachedBuilder<T> extends StatefulWidget {
     this.onRetry,
     this.connectivityWrapper,
     this.showOfflineIndicator = true,
-  }) : k = null;
+    this.k,
+  });
 
   @override
   State<CachedBuilder<T>> createState() => _CachedBuilderState<T>();
 }
 
 class _CachedBuilderState<T> extends State<CachedBuilder<T>> {
-   CacheManager _cacheManager = CacheManager();
+  late CacheManager _cacheManager;
   late Future<T> _future;
   bool _isFromCache = false;
   ConnectionStatus? _currentConnectionStatus;
+  StreamSubscription<ConnectionStatus>? _connectivitySubscription;
 
   @override
   void initState() {
@@ -56,7 +65,7 @@ class _CachedBuilderState<T> extends State<CachedBuilder<T>> {
       setState(() {
         _currentConnectionStatus = status;
       });
-      
+
       // Auto-retry when connection is restored
       if (status == ConnectionStatus.restored) {
         _retry();
@@ -64,21 +73,25 @@ class _CachedBuilderState<T> extends State<CachedBuilder<T>> {
     });
   }
 
-  Future<void> _loadData() async {
+  void _loadData() {
     final cacheKey = widget.k ?? _generateKey();
-    
-    _future = await _cacheManager.getOrFetch(
-      cacheKey,
-      widget.future,
-      policy: widget.cachePolicy,
-      onRetry: widget.onRetry,
-    ).then((data) {
-      _isFromCache = true; // Data came from cache
-      return data;
-    }).catchError((error) {
-      _isFromCache = false;
-      throw error;
-    });
+
+    // FIX: Properly handle the future assignment
+    _future = _cacheManager
+        .getOrFetch(
+          cacheKey,
+          widget.future, // Pass the future function directly
+          policy: widget.cachePolicy,
+          onRetry: widget.onRetry,
+        )
+        .then((data) {
+          _isFromCache = true; // Data came from cache
+          return data as T; // FIX: Cast to the correct type
+        })
+        .catchError((error) {
+          _isFromCache = false;
+          throw error;
+        });
   }
 
   String _generateKey() {
@@ -98,27 +111,45 @@ class _CachedBuilderState<T> extends State<CachedBuilder<T>> {
       future: _future,
       builder: (context, snapshot) {
         if (snapshot.hasData) {
-          return Column(
-            children: [
-              if (_isFromCache && widget.showOfflineIndicator)
-                _buildOfflineIndicator(),
-              widget.builder(snapshot.data as T, _isFromCache),
-            ],
-          );
+          return _buildContent(snapshot.data as T);
         } else if (snapshot.hasError) {
-          if (widget.error != null) {
-            return widget.error!(snapshot.error!, _retry, _currentConnectionStatus);
-          }
-          return _DefaultErrorView(
-            error: snapshot.error!,
-            onRetry: _retry,
-            connectionStatus: _currentConnectionStatus,
-          );
+          return _buildError(snapshot.error!);
         } else {
-          return widget.loading ?? const Center(child: CircularProgressIndicator());
+          return _buildLoading();
         }
       },
     );
+  }
+
+  Widget _buildContent(T data) {
+    final content = widget.builder(data, _isFromCache);
+
+    if (!_isFromCache || !widget.showOfflineIndicator) {
+      return content;
+    }
+
+    return Column(
+      children: [
+        _buildOfflineIndicator(),
+        Expanded(child: content), // FIX: Wrap content in Expanded
+      ],
+    );
+  }
+
+  Widget _buildError(Object error) {
+    if (widget.error != null) {
+      return widget.error!(error, _retry, _currentConnectionStatus);
+    }
+
+    return _DefaultErrorView(
+      error: error,
+      onRetry: _retry,
+      connectionStatus: _currentConnectionStatus,
+    );
+  }
+
+  Widget _buildLoading() {
+    return widget.loading ?? const Center(child: CircularProgressIndicator());
   }
 
   Widget _buildOfflineIndicator() {
@@ -132,10 +163,7 @@ class _CachedBuilderState<T> extends State<CachedBuilder<T>> {
           const Text('Showing cached data'),
           const Spacer(),
           if (_currentConnectionStatus == ConnectionStatus.disconnected)
-            TextButton(
-              onPressed: _retry,
-              child: const Text('Retry'),
-            ),
+            TextButton(onPressed: _retry, child: const Text('Retry')),
         ],
       ),
     );
@@ -143,6 +171,7 @@ class _CachedBuilderState<T> extends State<CachedBuilder<T>> {
 
   @override
   void dispose() {
+    _connectivitySubscription?.cancel();
     _cacheManager.dispose();
     super.dispose();
   }
@@ -161,30 +190,34 @@ class _DefaultErrorView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          if (connectionStatus == ConnectionStatus.disconnected)
-            const Icon(Icons.wifi_off, size: 48, color: Colors.orange),
-          if (connectionStatus == ConnectionStatus.unstable)
-            const Icon(Icons.network_check, size: 48, color: Colors.orange),
-          const SizedBox(height: 16),
-          Text(
-            connectionStatus == ConnectionStatus.disconnected
-                ? 'No internet connection'
-                : 'Error: $error',
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 16),
-          if (connectionStatus == ConnectionStatus.disconnected)
-            const Text('Please check your connection and try again'),
-          const SizedBox(height: 24),
-          ElevatedButton(
-            onPressed: onRetry,
-            child: const Text('Retry'),
-          ),
-        ],
+   return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(16.0),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min, // FIX: Prevent infinite height
+          children: [
+            if (connectionStatus == ConnectionStatus.disconnected)
+              const Icon(Icons.wifi_off, size: 48, color: Colors.orange),
+            if (connectionStatus == ConnectionStatus.unstable)
+              const Icon(Icons.network_check, size: 48, color: Colors.orange),
+            const SizedBox(height: 16),
+            Text(
+              connectionStatus == ConnectionStatus.disconnected
+                  ? 'No internet connection'
+                  : 'Error: $error',
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 16),
+            if (connectionStatus == ConnectionStatus.disconnected)
+              const Text('Please check your connection and try again'),
+            const SizedBox(height: 24),
+            ElevatedButton(
+              onPressed: onRetry,
+              child: const Text('Retry'),
+            ),
+          ],
+        ),
       ),
     );
   }

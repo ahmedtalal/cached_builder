@@ -7,13 +7,13 @@ class ConnectivityAwareCachePolicy extends CachePolicy {
   final Duration offlineExpiry;
 
   const ConnectivityAwareCachePolicy({
-    super.expiry = const Duration(minutes: 5),
+    super.expiry = const Duration(minutes: 1),
     super.maxItems = 100,
     super.staleWhileRevalidate = true,
     super.persistent = false,
     this.aggressiveCachingWhenOffline = true,
     this.prefetchWhenOnline = true,
-    this.offlineExpiry = const Duration(hours: 24),
+    this.offlineExpiry = const Duration(minutes: 2),
   });
 
   Duration getEffectiveExpiry(ConnectionStatus? status) {

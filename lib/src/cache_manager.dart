@@ -2,6 +2,9 @@ import 'dart:async';
 
 import 'package:cached_builder/cached_builder.dart';
 import 'package:connectivity_plus_wrapper/connectivity_plus_wrapper.dart';
+import './storage/memory_storage.dart';
+import './storage/persistent_storage.dart';
+import './utils/retry_handler.dart';
 
 class CacheManager {
   final MemoryStorage _memoryStorage;
@@ -26,7 +29,7 @@ class CacheManager {
     }
     
     // Listen for connectivity changes to trigger revalidation when online
-    _connectivityWrapper?.onStatusChange.listen((status) {
+    _connectivitySubscription = _connectivityWrapper?.onStatusChange.listen((status) {
       if (status == ConnectionStatus.connected || 
           status == ConnectionStatus.restored) {
         _revalidateAllStaleData();
